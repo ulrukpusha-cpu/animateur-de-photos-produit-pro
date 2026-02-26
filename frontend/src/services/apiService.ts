@@ -2,70 +2,87 @@ import { ProductFormData } from '../types';
 
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:4000';
 
-/**
- * Apercu statique - Envoie les donnees au backend qui appelle Fal.ai FLUX
- * Retourne une URL d'image (au lieu du base64 de l'ancien geminiService)
- */
-export async function generateStaticPreview(
-  formData: ProductFormData
-): Promise<string> {
-  if (!formData.image) throw new Error("Aucune image de produit fournie.");
-
-  const response = await fetch(`${API_URL}/api/preview`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      name: formData.name,
-      message: formData.message,
-      videoType: formData.videoType,
-      ambiance: formData.ambiance,
-      duration: formData.duration,
-      imageBase64: formData.image,
-    }),
-  });
-
-  if (!response.ok) {
-    const err = await response.json().catch(() => ({}));
-    throw new Error(err.error || `Erreur serveur (${response.status})`);
+async function apiPost(endpoint: string, body: Record<string, unknown>): Promise<any> {
+  let response: Response;
+  try {
+    response = await fetch(`${API_URL}${endpoint}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+  } catch (err: any) {
+    throw new Error(
+      `Impossible de contacter le serveur (${API_URL}${endpoint}). ` +
+      `Vérifiez votre connexion. Détail: ${err.message}`
+    );
   }
 
-  const data = await response.json();
-  return data.imageUrl;
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}));
+    throw new Error(data.error || `Erreur serveur (${response.status})`);
+  }
+
+  return response.json();
 }
 
-/**
- * Lance la generation video de maniere asynchrone
- * Retourne un requestId pour le suivi + audioUrl optionnel
- */
-export async function startVideoGeneration(
-  formData: ProductFormData
-): Promise<{ requestId: string; audioUrl: string | null }> {
-  if (!formData.image) throw new Error("Aucune image de produit fournie.");
-
-  const response = await fetch(`${API_URL}/api/generate`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      name: formData.name,
-      message: formData.message,
-      videoType: formData.videoType,
-      ambiance: formData.ambiance,
-      duration: formData.duration,
-      imageBase64: formData.image,
-    }),
-  });
+async function apiGet(endpoint: string): Promise<any> {
+  let response: Response;
+  try {
+    response = await fetch(`${API_URL}${endpoint}`);
+  } catch (err: any) {
+    throw new Error(
+      `Impossible de contacter le serveur. Détail: ${err.message}`
+    );
+  }
 
   if (!response.ok) {
-    const err = await response.json().catch(() => ({}));
-    throw new Error(err.error || `Erreur serveur (${response.status})`);
+    const data = await response.json().catch(() => ({}));
+    throw new Error(data.error || `Erreur serveur (${response.status})`);
   }
 
   return response.json();
 }
 
 /**
+ * Apercu statique - Envoie les donnees au backend qui appelle Fal.ai FLUX
+ */
+export async function generateStaticPreview(
+  formData: ProductFormData
+): Promise<string> {
+  if (!formData.image) throw new Error("Aucune image de produit fournie.");
+
+  const data = await apiPost('/api/preview', {
+    name: formData.name,
+    message: formData.message,
+    videoType: formData.videoType,
+    ambiance: formData.ambiance,
+    duration: formData.duration,
+    imageBase64: formData.image,
+  });
+
+  return data.imageUrl;
+}
+
+/**
+ * Lance la generation video de maniere asynchrone
+ */
+export async function startVideoGeneration(
+  formData: ProductFormData
+): Promise<{ requestId: string; audioUrl: string | null }> {
+  if (!formData.image) throw new Error("Aucune image de produit fournie.");
+
+  return apiPost('/api/generate', {
+    name: formData.name,
+    message: formData.message,
+    videoType: formData.videoType,
+    ambiance: formData.ambiance,
+    duration: formData.duration,
+    imageBase64: formData.image,
+  });
+}
+
+/**
  * Verifie le statut d'une generation video en cours
- * Appele en polling par le frontend toutes les 5 secondes
  */
 export async function checkGenerationStatus(
   requestId: string
@@ -74,12 +91,5 @@ export async function checkGenerationStatus(
   videoUrl?: string;
   logs?: Array<{ message: string; timestamp: string }>;
 }> {
-  const response = await fetch(`${API_URL}/api/status/${requestId}`);
-
-  if (!response.ok) {
-    const err = await response.json().catch(() => ({}));
-    throw new Error(err.error || `Erreur serveur (${response.status})`);
-  }
-
-  return response.json();
+  return apiGet(`/api/status/${requestId}`);
 }
