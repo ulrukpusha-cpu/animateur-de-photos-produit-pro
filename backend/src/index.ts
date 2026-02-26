@@ -7,27 +7,33 @@ import { startBot } from './bot/telegram';
 const app = express();
 
 // --- CORS ---
-const allowedOrigins = [
-  config.frontendUrl,
-  'http://localhost:3000',
-  'http://localhost:5173',
-];
-
 app.use(
   cors({
     origin: (origin, callback) => {
       // Autoriser les requetes sans origin (curl, Postman, etc.)
       if (!origin) return callback(null, true);
+
+      const allowedOrigins = [
+        config.frontendUrl,
+        'http://localhost:3000',
+        'http://localhost:5173',
+      ].filter(Boolean);
+
+      // Autoriser les origines listees + tout domaine vercel.app
       if (
         allowedOrigins.includes(origin) ||
+        origin.endsWith('.vercel.app') ||
         config.nodeEnv === 'development'
       ) {
         return callback(null, true);
       }
-      callback(new Error(`Origin ${origin} non autorisee par CORS`));
+
+      console.warn(`[CORS] Origin refusee: ${origin}`);
+      callback(null, false);
     },
-    methods: ['GET', 'POST'],
+    methods: ['GET', 'POST', 'OPTIONS'],
     allowedHeaders: ['Content-Type', 'Authorization'],
+    credentials: true,
   })
 );
 
