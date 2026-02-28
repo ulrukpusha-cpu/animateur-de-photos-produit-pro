@@ -6,6 +6,7 @@ export const config = {
   falKey: process.env.FAL_KEY || '',
   telegramBotToken: process.env.TELEGRAM_BOT_TOKEN || '',
   frontendUrl: process.env.FRONTEND_URL || 'http://localhost:3000',
+  waveApiKey: process.env.WAVE_API_KEY || '',
   nodeEnv: process.env.NODE_ENV || 'development',
 };
 
@@ -19,4 +20,8 @@ for (const key of required) {
 
 if (!process.env.TELEGRAM_BOT_TOKEN) {
   console.warn('[Config] TELEGRAM_BOT_TOKEN non defini - le bot Telegram sera desactive.');
+}
+
+if (!process.env.WAVE_API_KEY) {
+  console.warn('[Config] WAVE_API_KEY non defini - les paiements Wave seront desactives.');
 }

@@ -2,6 +2,8 @@ import { ProductFormData } from '../types';
 
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:4000';
 
+// ===== HTTP HELPERS =====
+
 async function apiPost(endpoint: string, body: Record<string, unknown>): Promise<any> {
   let response: Response;
   try {
@@ -12,8 +14,7 @@ async function apiPost(endpoint: string, body: Record<string, unknown>): Promise
     });
   } catch (err: any) {
     throw new Error(
-      `Impossible de contacter le serveur (${API_URL}${endpoint}). ` +
-      `Vérifiez votre connexion. Détail: ${err.message}`
+      `Impossible de contacter le serveur. Détail: ${err.message}`
     );
   }
 
@@ -30,9 +31,7 @@ async function apiGet(endpoint: string): Promise<any> {
   try {
     response = await fetch(`${API_URL}${endpoint}`);
   } catch (err: any) {
-    throw new Error(
-      `Impossible de contacter le serveur. Détail: ${err.message}`
-    );
+    throw new Error(`Impossible de contacter le serveur. Détail: ${err.message}`);
   }
 
   if (!response.ok) {
@@ -43,35 +42,57 @@ async function apiGet(endpoint: string): Promise<any> {
   return response.json();
 }
 
-/**
- * Apercu statique - Envoie les donnees au backend qui appelle Fal.ai FLUX
- */
-export async function generateStaticPreview(
-  formData: ProductFormData
-): Promise<string> {
-  if (!formData.image) throw new Error("Aucune image de produit fournie.");
+// ===== USER ID =====
 
-  const data = await apiPost('/api/preview', {
-    name: formData.name,
-    message: formData.message,
-    videoType: formData.videoType,
-    ambiance: formData.ambiance,
-    duration: formData.duration,
-    imageBase64: formData.image,
-  });
-
-  return data.imageUrl;
+export function getUserId(): string {
+  let id = localStorage.getItem('animateur_user_id');
+  if (!id) {
+    id = crypto.randomUUID();
+    localStorage.setItem('animateur_user_id', id);
+  }
+  return id;
 }
 
-/**
- * Lance la generation video de maniere asynchrone
- */
-export async function startVideoGeneration(
+// ===== CREDITS =====
+
+export async function getCredits(): Promise<{
+  credits: number;
+  costs: { video: number; image: number; preview: number };
+  packs: Array<{ id: string; name: string; credits: number; price: number; currency: string }>;
+}> {
+  return apiGet(`/api/credits/${getUserId()}`);
+}
+
+export async function buyCredits(packId: string): Promise<{
+  checkoutUrl: string;
+  sessionId: string;
+}> {
+  return apiPost('/api/buy-credits', {
+    userId: getUserId(),
+    packId,
+  });
+}
+
+export async function verifyPayment(sessionId: string): Promise<{
+  success: boolean;
+  credits?: number;
+  message?: string;
+}> {
+  return apiPost('/api/verify-payment', {
+    sessionId,
+    userId: getUserId(),
+  });
+}
+
+// ===== GENERATION VIDEO =====
+
+export async function generateVideo(
   formData: ProductFormData
-): Promise<{ requestId: string; audioUrl: string | null }> {
+): Promise<{ videoUrl: string; audioUrl: string | null; credits?: number }> {
   if (!formData.image) throw new Error("Aucune image de produit fournie.");
 
   return apiPost('/api/generate', {
+    userId: getUserId(),
     name: formData.name,
     message: formData.message,
     videoType: formData.videoType,
@@ -81,15 +102,17 @@ export async function startVideoGeneration(
   });
 }
 
-/**
- * Verifie le statut d'une generation video en cours
- */
-export async function checkGenerationStatus(
-  requestId: string
-): Promise<{
-  status: 'IN_QUEUE' | 'IN_PROGRESS' | 'COMPLETED' | 'FAILED';
-  videoUrl?: string;
-  logs?: Array<{ message: string; timestamp: string }>;
-}> {
-  return apiGet(`/api/status/${requestId}`);
+// ===== GENERATION IMAGE =====
+
+export async function generateImage(
+  formData: ProductFormData
+): Promise<{ imageUrl: string; credits?: number }> {
+  return apiPost('/api/generate-image', {
+    userId: getUserId(),
+    name: formData.name,
+    message: formData.message,
+    videoType: formData.videoType,
+    ambiance: formData.ambiance,
+    duration: formData.duration,
+  });
 }

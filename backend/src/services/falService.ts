@@ -2,128 +2,103 @@ import { fal } from '@fal-ai/client';
 import { config } from '../config';
 import { ProductRequest } from '../types';
 
-// Configuration globale du client Fal.ai
-fal.config({
-  credentials: config.falKey,
-});
+fal.config({ credentials: config.falKey });
 
-/**
- * Apercu statique - Genere une image publicitaire enrichie
- * Utilise FLUX dev pour creer un visuel pro a partir de l'image produit + prompt
- */
-export async function generatePreviewImage(
+// ===== VIDEO GENERATION (Kling V3) =====
+
+export async function generateProductVideo(
   req: ProductRequest,
   imageDataUrl: string
-): Promise<string> {
-  const prompt = `Professional high-end product advertisement for "${req.name}".
-Promotional text: "${req.message}".
-Style: modern commercial-grade typography, elegant layout.
-Ambiance: ${req.ambiance}.
-The product should be the focal point with text integrated elegantly.
-Professional studio lighting, clean composition.
-Reference product image provided.`;
+): Promise<{ videoUrl: string }> {
+  const styleDetails: Record<string, string> = {
+    'rotation-360': 'Smooth cinematic 360 degree rotation of the product on a clean surface.',
+    'action': 'Product shown in dynamic real-life use, energetic movement.',
+    'unboxing': 'Dramatic unboxing reveal, hands opening a premium box.',
+    'before-after': 'Split-screen before and after transformation.',
+  };
+
+  const prompt = `${styleDetails[req.videoType] || styleDetails['rotation-360']} Product: ${req.name}. ${req.message}. Professional studio lighting, 4K quality.`;
+
+  console.log(`[Video] Starting Kling V3 generation for "${req.name}"...`);
+
+  const result = await fal.subscribe(
+    'fal-ai/kling-video/v3/standard/image-to-video' as any,
+    {
+      input: {
+        prompt,
+        start_image_url: imageDataUrl,
+        duration: req.duration,
+        aspect_ratio: '16:9',
+        negative_prompt: 'blur, distortion, low quality, watermark, text overlay, deformed',
+        cfg_scale: 0.5,
+      } as any,
+      logs: true,
+      pollInterval: 5000,
+      onQueueUpdate: (update) => {
+        console.log(`[Video] ${update.status}`);
+      },
+    }
+  );
+
+  const videoUrl =
+    (result as any).data?.video?.url ||
+    (result as any).video?.url;
+
+  if (!videoUrl) {
+    console.error('[Video] Response structure:', JSON.stringify(result, null, 2).substring(0, 500));
+    throw new Error("La vidéo n'a pas été générée. Réponse inattendue de Fal.ai.");
+  }
+
+  console.log(`[Video] Done: ${videoUrl}`);
+  return { videoUrl };
+}
+
+// ===== IMAGE GENERATION (FLUX) =====
+
+export async function generateImage(
+  req: ProductRequest,
+  imageDataUrl?: string
+): Promise<{ imageUrl: string }> {
+  const ambianceStyle: Record<string, string> = {
+    corporate: 'clean minimalist corporate style, white background, professional lighting',
+    energetic: 'vibrant colors, dynamic angles, bold typography, street style',
+    luxury: 'dark moody background, golden accents, premium feel, soft bokeh',
+    none: 'clean white background, studio lighting',
+  };
+
+  const prompt = `High-end product advertisement photo. Product: "${req.name}". Message: "${req.message}". Style: ${ambianceStyle[req.ambiance] || ambianceStyle.none}. Professional commercial photography, 8K quality, sharp focus on product.`;
+
+  console.log(`[Image] Starting FLUX generation for "${req.name}"...`);
 
   const result = await fal.subscribe('fal-ai/flux/dev', {
     input: {
-      prompt: prompt,
-      num_images: 1,
+      prompt,
       image_size: 'landscape_16_9',
-      num_inference_steps: 28,
-      guidance_scale: 3.5,
+      num_images: 1,
+      num_inference_steps: 30,
+      guidance_scale: 7.5,
     } as any,
     logs: true,
     onQueueUpdate: (update) => {
-      console.log(`[Preview] Status: ${update.status}`);
+      console.log(`[Image] ${update.status}`);
     },
   });
 
-  const imageUrl = (result as any).data?.images?.[0]?.url
-    || (result as any).images?.[0]?.url;
+  const imageUrl =
+    (result as any).data?.images?.[0]?.url ||
+    (result as any).images?.[0]?.url;
 
   if (!imageUrl) {
-    throw new Error("Fal.ai n'a pas retourne d'image d'apercu.");
+    console.error('[Image] Response structure:', JSON.stringify(result, null, 2).substring(0, 500));
+    throw new Error("L'image n'a pas été générée. Réponse inattendue de Fal.ai.");
   }
 
-  return imageUrl;
+  console.log(`[Image] Done: ${imageUrl}`);
+  return { imageUrl };
 }
 
-/**
- * Soumission asynchrone de generation video
- * Utilise Kling V3 pour generer une video a partir d'une image produit
- * Retourne un requestId pour le suivi via polling
- */
-export async function submitVideoGeneration(
-  req: ProductRequest,
-  imageDataUrl: string
-): Promise<string> {
-  const styleDetails: Record<string, string> = {
-    'rotation-360': 'Smooth 360 degree rotation showcasing all angles of the product.',
-    'action': 'Product in dynamic action, lifestyle context with movement and energy.',
-    'unboxing': 'Dramatic unboxing reveal with anticipation and excitement.',
-    'before-after': 'Clear before/after transformation showing the product impact.',
-  };
+// ===== TTS =====
 
-  const prompt = `High-quality commercial video for product "${req.name}".
-${styleDetails[req.videoType] || styleDetails['rotation-360']}
-Promotional message: "${req.message}".
-Ambiance: ${req.ambiance}.
-Duration: ${req.duration} seconds.
-Professional camera work, smooth lighting, cinematic quality.
-Use the provided image as the reference for the product's appearance.`;
-
-  const { request_id } = await fal.queue.submit('fal-ai/kling-video/v3', {
-    input: {
-      prompt: prompt,
-      image_url: imageDataUrl,
-      duration: req.duration,
-      aspect_ratio: '16:9',
-    } as any,
-  });
-
-  console.log(`[Video] Generation soumise, requestId: ${request_id}`);
-  return request_id;
-}
-
-/**
- * Verification du statut d'une generation video en cours
- * Retourne le statut + l'URL video quand terminee
- */
-export async function checkVideoStatus(requestId: string): Promise<{
-  status: string;
-  videoUrl?: string;
-  logs?: Array<{ message: string; timestamp: string }>;
-}> {
-  const statusResult = await fal.queue.status('fal-ai/kling-video/v3', {
-    requestId,
-    logs: true,
-  });
-
-  if (statusResult.status === 'COMPLETED') {
-    const result = await fal.queue.result('fal-ai/kling-video/v3', {
-      requestId,
-    });
-
-    const videoUrl = (result as any).data?.video?.url
-      || (result as any).video?.url;
-
-    return {
-      status: 'COMPLETED',
-      videoUrl,
-      logs: (statusResult as any).logs,
-    };
-  }
-
-  return {
-    status: statusResult.status,
-    logs: (statusResult as any).logs,
-  };
-}
-
-/**
- * Generation Text-to-Speech
- * Utilise F5-TTS pour generer une voix-off publicitaire
- * Retourne l'URL du fichier audio ou null si ambiance = 'none'
- */
 export async function generateTTS(
   productName: string,
   message: string,
@@ -134,33 +109,32 @@ export async function generateTTS(
   try {
     const text = `Discover ${productName}. ${message}`;
 
-    // Utiliser le modele MiniMax Speech pour le TTS (plus flexible que F5-TTS)
-    const result = await fal.subscribe('fal-ai/minimax-tts/speech-02-hd' as any, {
-      input: {
-        text: text,
-      } as any,
-      logs: true,
-      onQueueUpdate: (update) => {
-        console.log(`[TTS] Status: ${update.status}`);
-      },
-    });
+    const result = await fal.subscribe(
+      'fal-ai/minimax-tts/speech-02-hd' as any,
+      {
+        input: { text } as any,
+        logs: true,
+        onQueueUpdate: (update) => {
+          console.log(`[TTS] ${update.status}`);
+        },
+      }
+    );
 
-    const audioUrl = (result as any).data?.audio_url?.url
-      || (result as any).audio_url?.url
-      || (result as any).data?.audio?.url
-      || (result as any).audio?.url;
+    const audioUrl =
+      (result as any).data?.audio_url?.url ||
+      (result as any).audio_url?.url ||
+      (result as any).data?.audio?.url ||
+      (result as any).audio?.url;
 
     return audioUrl || null;
   } catch (error) {
-    console.error('[TTS] Echec de la generation audio:', error);
+    console.error('[TTS] Failed:', error);
     return null;
   }
 }
 
-/**
- * Convertit un buffer d'image en data URL pour envoi a Fal.ai
- * Utilise principalement par le bot Telegram
- */
+// ===== HELPERS =====
+
 export async function uploadImageToFal(
   imageBuffer: Buffer,
   mimeType: string

@@ -1,36 +1,165 @@
 import { Router, Request, Response } from 'express';
-import multer from 'multer';
 import {
-  generatePreviewImage,
-  submitVideoGeneration,
-  checkVideoStatus,
+  generateProductVideo,
+  generateImage,
   generateTTS,
 } from '../services/falService';
+import {
+  getCredits,
+  deductCredits,
+  addCredits,
+  COSTS,
+  PACKS,
+  storePendingSession,
+  getPendingSession,
+  removePendingSession,
+} from '../services/credits';
+import { config } from '../config';
 import { ProductRequest } from '../types';
 
+// Types pour les réponses Wave API
+interface WaveCheckoutSession {
+  id: string;
+  wave_launch_url: string;
+  payment_status: string;
+  checkout_status: string;
+  client_reference?: string;
+}
+
 const router = Router();
-const upload = multer({
-  storage: multer.memoryStorage(),
-  limits: { fileSize: 10 * 1024 * 1024 }, // 10MB max
+
+// ===== CREDITS =====
+
+router.get('/credits/:userId', (req: Request, res: Response) => {
+  const credits = getCredits(req.params.userId);
+  res.json({ credits, costs: COSTS, packs: PACKS });
 });
 
-/**
- * POST /api/preview
- * Genere un apercu statique enrichi du produit
- * Accepte: multipart/form-data (champ 'image') ou JSON (champ 'imageBase64')
- */
-router.post('/preview', upload.single('image'), async (req: Request, res: Response) => {
-  try {
-    let imageDataUrl: string;
+// ===== WAVE CHECKOUT =====
 
-    if (req.file) {
-      const base64 = req.file.buffer.toString('base64');
-      imageDataUrl = `data:${req.file.mimetype};base64,${base64}`;
-    } else if (req.body.imageBase64) {
-      imageDataUrl = req.body.imageBase64;
-    } else {
-      res.status(400).json({ error: 'Aucune image fournie.' });
-      return;
+router.post('/buy-credits', async (req: Request, res: Response) => {
+  try {
+    const { userId, packId } = req.body;
+    if (!userId || !packId) {
+      return res.status(400).json({ error: 'userId et packId requis.' });
+    }
+
+    const pack = PACKS.find((p) => p.id === packId);
+    if (!pack) {
+      return res.status(400).json({ error: 'Pack invalide.' });
+    }
+
+    if (!config.waveApiKey) {
+      return res.status(503).json({ error: 'Paiement Wave non configuré sur le serveur.' });
+    }
+
+    const frontendUrl = config.frontendUrl;
+
+    const waveRes = await fetch('https://api.wave.com/v1/checkout/sessions', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${config.waveApiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        amount: String(pack.price),
+        currency: 'XOF',
+        success_url: `${frontendUrl}?payment=success&session_id={checkout_session_id}`,
+        error_url: `${frontendUrl}?payment=error`,
+        client_reference: `${userId}:${packId}`,
+      }),
+    });
+
+    if (!waveRes.ok) {
+      const err = await waveRes.text();
+      console.error('[Wave] Checkout error:', err);
+      return res.status(500).json({ error: 'Erreur Wave. Veuillez réessayer.' });
+    }
+
+    const session = (await waveRes.json()) as WaveCheckoutSession;
+    storePendingSession(session.id, userId, packId, pack.credits);
+
+    res.json({
+      checkoutUrl: session.wave_launch_url,
+      sessionId: session.id,
+    });
+  } catch (error: any) {
+    console.error('[Wave] Error:', error);
+    res.status(500).json({ error: error.message });
+  }
+});
+
+router.post('/verify-payment', async (req: Request, res: Response) => {
+  try {
+    const { sessionId, userId } = req.body;
+    if (!sessionId) {
+      return res.status(400).json({ error: 'sessionId requis.' });
+    }
+
+    if (!config.waveApiKey) {
+      return res.status(503).json({ error: 'Paiement Wave non configuré.' });
+    }
+
+    const waveRes = await fetch(
+      `https://api.wave.com/v1/checkout/sessions/${sessionId}`,
+      { headers: { Authorization: `Bearer ${config.waveApiKey}` } }
+    );
+
+    if (!waveRes.ok) {
+      return res.status(500).json({ error: 'Impossible de vérifier le paiement.' });
+    }
+
+    const session = (await waveRes.json()) as WaveCheckoutSession;
+
+    if (session.payment_status === 'succeeded') {
+      const pending = getPendingSession(sessionId);
+      if (pending) {
+        const newBalance = addCredits(pending.userId, pending.credits);
+        removePendingSession(sessionId);
+        return res.json({
+          success: true,
+          credits: newBalance,
+          message: `${pending.credits} crédits ajoutés !`,
+        });
+      }
+      // Fallback via client_reference
+      if (session.client_reference && userId) {
+        const ref = session.client_reference;
+        const pack = PACKS.find((p) => ref.includes(p.id));
+        if (pack) {
+          const newBalance = addCredits(userId, pack.credits);
+          return res.json({ success: true, credits: newBalance });
+        }
+      }
+      return res.json({ success: true });
+    }
+
+    res.json({
+      success: false,
+      payment_status: session.payment_status,
+      checkout_status: session.checkout_status,
+    });
+  } catch (error: any) {
+    console.error('[Wave] Verify error:', error);
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// ===== GENERATION VIDEO =====
+
+router.post('/generate', async (req: Request, res: Response) => {
+  try {
+    const { userId, imageBase64 } = req.body;
+
+    if (userId && !deductCredits(userId, COSTS.video)) {
+      return res.status(402).json({
+        error: `Crédits insuffisants (${COSTS.video} requis).`,
+        credits: getCredits(userId),
+      });
+    }
+
+    if (!imageBase64) {
+      return res.status(400).json({ error: 'Aucune image fournie.' });
     }
 
     const productReq: ProductRequest = {
@@ -41,33 +170,37 @@ router.post('/preview', upload.single('image'), async (req: Request, res: Respon
       duration: req.body.duration || '5',
     };
 
-    const imageUrl = await generatePreviewImage(productReq, imageDataUrl);
-    res.json({ imageUrl });
-  } catch (error: any) {
-    console.error('[API /preview] Erreur:', error);
-    res.status(500).json({
-      error: error.message || "Erreur lors de la generation de l'apercu.",
+    // fal.subscribe gère le polling côté serveur — attend la vidéo complète
+    const { videoUrl } = await generateProductVideo(productReq, imageBase64);
+
+    // TTS optionnel
+    let audioUrl: string | null = null;
+    try {
+      audioUrl = await generateTTS(productReq.name, productReq.message, productReq.ambiance);
+    } catch { /* audio optionnel */ }
+
+    res.json({
+      videoUrl,
+      audioUrl,
+      credits: userId ? getCredits(userId) : undefined,
     });
+  } catch (error: any) {
+    console.error('[API /generate] Error:', error.message);
+    res.status(500).json({ error: error.message || 'Erreur génération vidéo.' });
   }
 });
 
-/**
- * POST /api/generate
- * Lance la generation video + TTS de maniere asynchrone
- * Retourne immediatement { requestId, audioUrl }
- */
-router.post('/generate', upload.single('image'), async (req: Request, res: Response) => {
-  try {
-    let imageDataUrl: string;
+// ===== GENERATION IMAGE =====
 
-    if (req.file) {
-      const base64 = req.file.buffer.toString('base64');
-      imageDataUrl = `data:${req.file.mimetype};base64,${base64}`;
-    } else if (req.body.imageBase64) {
-      imageDataUrl = req.body.imageBase64;
-    } else {
-      res.status(400).json({ error: 'Aucune image fournie.' });
-      return;
+router.post('/generate-image', async (req: Request, res: Response) => {
+  try {
+    const { userId } = req.body;
+
+    if (userId && !deductCredits(userId, COSTS.image)) {
+      return res.status(402).json({
+        error: `Crédits insuffisants (${COSTS.image} requis).`,
+        credits: getCredits(userId),
+      });
     }
 
     const productReq: ProductRequest = {
@@ -78,42 +211,20 @@ router.post('/generate', upload.single('image'), async (req: Request, res: Respo
       duration: req.body.duration || '5',
     };
 
-    // Lancer generation video + TTS en parallele
-    const [requestId, audioUrl] = await Promise.all([
-      submitVideoGeneration(productReq, imageDataUrl),
-      generateTTS(productReq.name, productReq.message, productReq.ambiance),
-    ]);
+    const { imageUrl } = await generateImage(productReq);
 
-    res.json({ requestId, audioUrl });
-  } catch (error: any) {
-    console.error('[API /generate] Erreur:', error);
-    res.status(500).json({
-      error: error.message || 'Erreur lors du lancement de la generation.',
+    res.json({
+      imageUrl,
+      credits: userId ? getCredits(userId) : undefined,
     });
+  } catch (error: any) {
+    console.error('[API /generate-image] Error:', error.message);
+    res.status(500).json({ error: error.message || "Erreur génération image." });
   }
 });
 
-/**
- * GET /api/status/:requestId
- * Verifie l'etat d'une generation video en cours (polling)
- */
-router.get('/status/:requestId', async (req: Request, res: Response) => {
-  try {
-    const { requestId } = req.params;
-    const statusResult = await checkVideoStatus(requestId);
-    res.json(statusResult);
-  } catch (error: any) {
-    console.error('[API /status] Erreur:', error);
-    res.status(500).json({
-      error: error.message || 'Erreur lors de la verification du statut.',
-    });
-  }
-});
+// ===== HEALTH =====
 
-/**
- * GET /api/health
- * Endpoint de sante pour Railway et monitoring
- */
 router.get('/health', (_req: Request, res: Response) => {
   res.json({
     status: 'ok',
