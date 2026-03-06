@@ -7,6 +7,7 @@ export const config = {
   telegramBotToken: process.env.TELEGRAM_BOT_TOKEN || '',
   frontendUrl: process.env.FRONTEND_URL || 'http://localhost:3000',
   waveApiKey: process.env.WAVE_API_KEY || '',
+  djamoPayUrl: process.env.DJAMO_PAY_URL || 'https://pay.djamo.com/pkbyg',
   nodeEnv: process.env.NODE_ENV || 'development',
 };
 

@@ -78,6 +78,23 @@ export async function verifyPayment(sessionId: string): Promise<{
   return apiPost('/api/verify-payment', { sessionId, userId: getUserId() });
 }
 
+// ===== DJAMO =====
+
+export async function getDjamoInfo(): Promise<{
+  payUrl: string;
+  packs: Array<{ id: string; name: string; credits: number; price: number; currency: string }>;
+}> {
+  return apiGet('/api/djamo-info');
+}
+
+export async function confirmDjamo(packId: string): Promise<{
+  success: boolean;
+  credits: number;
+  message: string;
+}> {
+  return apiPost('/api/confirm-djamo', { userId: getUserId(), packId });
+}
+
 // ===== GENERATION VIDEO =====
 
 export async function generateVideo(

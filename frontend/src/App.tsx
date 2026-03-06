@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { ProductFormData, VideoType, AmbianceType, DurationType } from './types';
-import { generateVideo, generateImage, getCredits, buyCredits, verifyPayment } from './services/apiService';
+import { generateVideo, generateImage, getCredits, buyCredits, verifyPayment, getDjamoInfo, confirmDjamo } from './services/apiService';
 
 type Tab = 'video' | 'image';
 type AppStep = 'idle' | 'loading' | 'done' | 'error';
@@ -31,6 +31,11 @@ const App: React.FC = () => {
   const [credits, setCredits] = useState<number | null>(null);
   const [packs, setPacks] = useState<CreditPack[]>([]);
   const [showShop, setShowShop] = useState(false);
+  const [djamoUrl, setDjamoUrl] = useState<string>('https://pay.djamo.com/pkbyg');
+  const [djamoSelectedPack, setDjamoSelectedPack] = useState<string | null>(null);
+  const [djamoConfirming, setDjamoConfirming] = useState(false);
+  type PayMethod = 'djamo' | 'wave';
+  const [payMethod, setPayMethod] = useState<PayMethod>('djamo');
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -39,6 +44,10 @@ const App: React.FC = () => {
     getCredits().then(data => {
       setCredits(data.credits);
       setPacks(data.packs);
+    }).catch(() => {});
+
+    getDjamoInfo().then(data => {
+      setDjamoUrl(data.payUrl);
     }).catch(() => {});
 
     const params = new URLSearchParams(window.location.search);
@@ -125,14 +134,41 @@ const App: React.FC = () => {
     }
   };
 
-  // ===== BUY CREDITS =====
-  const handleBuyCredits = async (packId: string) => {
+  // ===== BUY CREDITS (WAVE) =====
+  const handleBuyWave = async (packId: string) => {
     try {
       const { checkoutUrl } = await buyCredits(packId);
       window.location.href = checkoutUrl;
     } catch (error: any) {
       setErrorMsg(error.message || 'Erreur lors du paiement.');
       setStep('error');
+    }
+  };
+
+  // ===== BUY CREDITS (DJAMO) =====
+  const handleDjamoStep1 = (packId: string) => {
+    setDjamoSelectedPack(packId);
+    // Ouvrir le lien Djamo dans un nouvel onglet
+    window.open(djamoUrl, '_blank');
+  };
+
+  const handleDjamoConfirm = async () => {
+    if (!djamoSelectedPack) return;
+    setDjamoConfirming(true);
+    try {
+      const data = await confirmDjamo(djamoSelectedPack);
+      if (data.success) {
+        setCredits(data.credits);
+        setDjamoSelectedPack(null);
+        setShowShop(false);
+        setStatusMsg(data.message || 'Crédits ajoutés !');
+        setStep('done');
+      }
+    } catch (error: any) {
+      setErrorMsg(error.message || 'Erreur confirmation.');
+      setStep('error');
+    } finally {
+      setDjamoConfirming(false);
     }
   };
 
@@ -167,26 +203,108 @@ const App: React.FC = () => {
             <h2 className="text-xl font-bold text-white">
               <i className="fa-solid fa-store mr-2 text-yellow-400"></i>Acheter des crédits
             </h2>
-            <button onClick={() => setShowShop(false)} className="text-slate-400 hover:text-white">
+            <button onClick={() => { setShowShop(false); setDjamoSelectedPack(null); }} className="text-slate-400 hover:text-white">
               <i className="fa-solid fa-xmark text-xl"></i>
             </button>
           </div>
           <p className="text-slate-400 text-sm mb-4">
-            Vidéo = 3 crédits | Image = 1 crédit | Paiement via Wave
+            Vidéo = 3 crédits | Image = 1 crédit
           </p>
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            {packs.map(pack => (
-              <button
-                key={pack.id}
-                onClick={() => handleBuyCredits(pack.id)}
-                className="glass-panel p-4 rounded-2xl border border-indigo-500/30 hover:border-indigo-400 transition-all hover:bg-indigo-500/10 text-left"
-              >
-                <p className="text-lg font-bold text-white">{pack.name}</p>
-                <p className="text-2xl font-bold text-yellow-400 my-2">{pack.credits} <span className="text-sm text-slate-400">crédits</span></p>
-                <p className="text-indigo-300 font-bold">{pack.price.toLocaleString()} {pack.currency}</p>
-              </button>
-            ))}
+
+          {/* Payment method selector */}
+          <div className="flex gap-2 mb-5">
+            <button onClick={() => { setPayMethod('djamo'); setDjamoSelectedPack(null); }}
+              className={`flex-1 py-2.5 rounded-xl font-bold text-sm transition-all ${payMethod === 'djamo' ? 'bg-green-600 text-white shadow-lg' : 'bg-slate-800 text-slate-400 hover:bg-slate-700'}`}>
+              <i className="fa-solid fa-credit-card mr-1"></i> Djamo
+            </button>
+            <button onClick={() => { setPayMethod('wave'); setDjamoSelectedPack(null); }}
+              className={`flex-1 py-2.5 rounded-xl font-bold text-sm transition-all ${payMethod === 'wave' ? 'bg-blue-600 text-white shadow-lg' : 'bg-slate-800 text-slate-400 hover:bg-slate-700'}`}>
+              <i className="fa-solid fa-mobile-screen mr-1"></i> Wave
+            </button>
           </div>
+
+          {/* Djamo flow */}
+          {payMethod === 'djamo' && !djamoSelectedPack && (
+            <div>
+              <p className="text-green-400 text-xs mb-3">
+                <i className="fa-solid fa-info-circle mr-1"></i>
+                Choisissez un pack, payez via Djamo, puis confirmez.
+              </p>
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                {packs.map(pack => (
+                  <button
+                    key={pack.id}
+                    onClick={() => handleDjamoStep1(pack.id)}
+                    className="glass-panel p-4 rounded-2xl border border-green-500/30 hover:border-green-400 transition-all hover:bg-green-500/10 text-left"
+                  >
+                    <p className="text-lg font-bold text-white">{pack.name}</p>
+                    <p className="text-2xl font-bold text-yellow-400 my-2">{pack.credits} <span className="text-sm text-slate-400">crédits</span></p>
+                    <p className="text-green-300 font-bold">{pack.price.toLocaleString()} {pack.currency}</p>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Djamo confirmation step */}
+          {payMethod === 'djamo' && djamoSelectedPack && (
+            <div className="text-center space-y-4">
+              <div className="bg-green-500/10 border border-green-500/30 rounded-2xl p-5">
+                <i className="fa-solid fa-arrow-up-right-from-square text-3xl text-green-400 mb-3"></i>
+                <p className="text-white font-bold text-lg mb-1">
+                  Payez {packs.find(p => p.id === djamoSelectedPack)?.price.toLocaleString()} XOF via Djamo
+                </p>
+                <p className="text-slate-400 text-sm mb-4">
+                  La page Djamo s'est ouverte dans un nouvel onglet. Effectuez le paiement puis revenez ici.
+                </p>
+                <div className="flex gap-3 justify-center">
+                  <button
+                    onClick={handleDjamoConfirm}
+                    disabled={djamoConfirming}
+                    className="bg-green-600 hover:bg-green-500 text-white px-6 py-3 rounded-xl font-bold transition-all active:scale-95 disabled:opacity-50"
+                  >
+                    {djamoConfirming ? (
+                      <><i className="fa-solid fa-spinner fa-spin mr-2"></i>Confirmation...</>
+                    ) : (
+                      <><i className="fa-solid fa-check mr-2"></i>J'ai payé</>
+                    )}
+                  </button>
+                  <button
+                    onClick={() => window.open(djamoUrl, '_blank')}
+                    className="bg-slate-800 hover:bg-slate-700 text-white px-4 py-3 rounded-xl font-bold border border-slate-700 transition-all"
+                  >
+                    <i className="fa-solid fa-arrow-up-right-from-square mr-1"></i> Rouvrir Djamo
+                  </button>
+                </div>
+              </div>
+              <button onClick={() => setDjamoSelectedPack(null)} className="text-slate-500 text-sm hover:text-slate-300">
+                <i className="fa-solid fa-arrow-left mr-1"></i> Choisir un autre pack
+              </button>
+            </div>
+          )}
+
+          {/* Wave flow */}
+          {payMethod === 'wave' && (
+            <div>
+              <p className="text-blue-400 text-xs mb-3">
+                <i className="fa-solid fa-info-circle mr-1"></i>
+                Paiement automatique via Wave Mobile Money.
+              </p>
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                {packs.map(pack => (
+                  <button
+                    key={pack.id}
+                    onClick={() => handleBuyWave(pack.id)}
+                    className="glass-panel p-4 rounded-2xl border border-blue-500/30 hover:border-blue-400 transition-all hover:bg-blue-500/10 text-left"
+                  >
+                    <p className="text-lg font-bold text-white">{pack.name}</p>
+                    <p className="text-2xl font-bold text-yellow-400 my-2">{pack.credits} <span className="text-sm text-slate-400">crédits</span></p>
+                    <p className="text-blue-300 font-bold">{pack.price.toLocaleString()} {pack.currency}</p>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       )}
 

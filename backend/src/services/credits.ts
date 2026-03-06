@@ -56,3 +56,16 @@ export function getPendingSession(sessionId: string) {
 export function removePendingSession(sessionId: string): void {
   pendingSessions.delete(sessionId);
 }
+
+// Anti-abus Djamo : limite 1 confirmation par user par 30 min
+const djamoLastClaim = new Map<string, number>();
+
+export function canClaimDjamo(userId: string): boolean {
+  const last = djamoLastClaim.get(userId);
+  if (!last) return true;
+  return Date.now() - last > 30 * 60 * 1000; // 30 min
+}
+
+export function markDjamoClaimed(userId: string): void {
+  djamoLastClaim.set(userId, Date.now());
+}

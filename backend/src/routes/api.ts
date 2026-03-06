@@ -13,6 +13,8 @@ import {
   storePendingSession,
   getPendingSession,
   removePendingSession,
+  canClaimDjamo,
+  markDjamoClaimed,
 } from '../services/credits';
 import { config } from '../config';
 import { ProductRequest } from '../types';
@@ -141,6 +143,46 @@ router.post('/verify-payment', async (req: Request, res: Response) => {
     console.error('[Wave] Verify error:', error);
     res.status(500).json({ error: error.message });
   }
+});
+
+// ===== DJAMO PAYMENT =====
+
+router.get('/djamo-info', (_req: Request, res: Response) => {
+  res.json({
+    payUrl: config.djamoPayUrl,
+    packs: PACKS,
+  });
+});
+
+router.post('/confirm-djamo', (req: Request, res: Response) => {
+  const { userId, packId } = req.body;
+
+  if (!userId || !packId) {
+    return res.status(400).json({ error: 'userId et packId requis.' });
+  }
+
+  const pack = PACKS.find((p) => p.id === packId);
+  if (!pack) {
+    return res.status(400).json({ error: 'Pack invalide.' });
+  }
+
+  // Anti-abus : max 1 confirmation par 30 min par user
+  if (!canClaimDjamo(userId)) {
+    return res.status(429).json({
+      error: 'Vous avez déjà confirmé un paiement récemment. Attendez 30 minutes.',
+    });
+  }
+
+  markDjamoClaimed(userId);
+  const newBalance = addCredits(userId, pack.credits);
+
+  console.log(`[Djamo] ${pack.credits} credits added for user ${userId} (pack: ${packId})`);
+
+  res.json({
+    success: true,
+    credits: newBalance,
+    message: `${pack.credits} crédits ajoutés !`,
+  });
 });
 
 // ===== GENERATION VIDEO =====
