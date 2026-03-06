@@ -4,22 +4,24 @@ import { ProductRequest } from '../types';
 
 fal.config({ credentials: config.falKey });
 
-// ===== VIDEO GENERATION (Kling V3) =====
+// ===== VIDEO: Kling V3 Image-to-Video =====
 
 export async function generateProductVideo(
   req: ProductRequest,
   imageDataUrl: string
 ): Promise<{ videoUrl: string }> {
-  const styleDetails: Record<string, string> = {
-    'rotation-360': 'Smooth cinematic 360 degree rotation of the product on a clean surface.',
-    'action': 'Product shown in dynamic real-life use, energetic movement.',
-    'unboxing': 'Dramatic unboxing reveal, hands opening a premium box.',
-    'before-after': 'Split-screen before and after transformation.',
+  // Prompts courts en "direction de scène" — c'est ce qui marche avec Kling V3
+  const motionByStyle: Record<string, string> = {
+    'rotation-360': `The ${req.name} slowly rotates 360 degrees on a reflective surface. Camera orbits smoothly around the product. Studio lighting.`,
+    'action': `The ${req.name} is shown in dynamic real-life use. Energetic camera movement, cinematic tracking shot.`,
+    'unboxing': `Hands open a premium box revealing the ${req.name}. Dramatic slow reveal with soft lighting. Close-up shot.`,
+    'before-after': `Smooth transition revealing the ${req.name} from plain to premium. Side-by-side comparison with elegant lighting.`,
   };
 
-  const prompt = `${styleDetails[req.videoType] || styleDetails['rotation-360']} Product: ${req.name}. ${req.message}. Professional studio lighting, 4K quality.`;
+  const prompt = motionByStyle[req.videoType] || motionByStyle['rotation-360'];
 
-  console.log(`[Video] Starting Kling V3 generation for "${req.name}"...`);
+  console.log(`[Video] Kling V3 for "${req.name}" | style=${req.videoType} | dur=${req.duration}s`);
+  console.log(`[Video] Prompt: ${prompt}`);
 
   const result = await fal.subscribe(
     'fal-ai/kling-video/v3/standard/image-to-video' as any,
@@ -29,46 +31,93 @@ export async function generateProductVideo(
         start_image_url: imageDataUrl,
         duration: req.duration,
         aspect_ratio: '16:9',
-        negative_prompt: 'blur, distortion, low quality, watermark, text overlay, deformed',
+        negative_prompt: 'blur, distortion, low quality, watermark, text, deformed, ugly',
         cfg_scale: 0.5,
+        generate_audio: false,
       } as any,
       logs: true,
       pollInterval: 5000,
       onQueueUpdate: (update) => {
-        console.log(`[Video] ${update.status}`);
+        console.log(`[Video] Queue: ${update.status}`);
       },
     }
   );
 
-  const videoUrl =
-    (result as any).data?.video?.url ||
-    (result as any).video?.url;
+  // fal.subscribe() retourne le résultat directement — PAS de wrapper .data
+  const videoUrl = (result as any).video?.url;
 
   if (!videoUrl) {
-    console.error('[Video] Response structure:', JSON.stringify(result, null, 2).substring(0, 500));
-    throw new Error("La vidéo n'a pas été générée. Réponse inattendue de Fal.ai.");
+    console.error('[Video] Unexpected response:', JSON.stringify(result, null, 2).substring(0, 800));
+    throw new Error("Vidéo non générée. Réponse inattendue de Fal.ai.");
   }
 
   console.log(`[Video] Done: ${videoUrl}`);
   return { videoUrl };
 }
 
-// ===== IMAGE GENERATION (FLUX) =====
+// ===== IMAGE: FLUX Image-to-Image (utilise la photo uploadée) =====
 
-export async function generateImage(
+export async function generateImageFromPhoto(
   req: ProductRequest,
-  imageDataUrl?: string
+  imageDataUrl: string
 ): Promise<{ imageUrl: string }> {
-  const ambianceStyle: Record<string, string> = {
-    corporate: 'clean minimalist corporate style, white background, professional lighting',
-    energetic: 'vibrant colors, dynamic angles, bold typography, street style',
-    luxury: 'dark moody background, golden accents, premium feel, soft bokeh',
-    none: 'clean white background, studio lighting',
+  const sceneByAmbiance: Record<string, string> = {
+    corporate: `Professional product photo of ${req.name} on clean white background, studio lighting, commercial photography, sharp focus, minimalist.`,
+    energetic: `Vibrant product photo of ${req.name}, colorful dynamic setting, bold lighting, energetic commercial style, eye-catching.`,
+    luxury: `Luxury product photo of ${req.name} on dark elegant surface, golden rim lighting, premium feel, soft bokeh, high-end commercial.`,
+    none: `Clean product photo of ${req.name}, white background, professional studio lighting, sharp detail.`,
   };
 
-  const prompt = `High-end product advertisement photo. Product: "${req.name}". Message: "${req.message}". Style: ${ambianceStyle[req.ambiance] || ambianceStyle.none}. Professional commercial photography, 8K quality, sharp focus on product.`;
+  const prompt = sceneByAmbiance[req.ambiance] || sceneByAmbiance.none;
 
-  console.log(`[Image] Starting FLUX generation for "${req.name}"...`);
+  console.log(`[Image] FLUX img2img for "${req.name}" | ambiance=${req.ambiance}`);
+
+  const result = await fal.subscribe(
+    'fal-ai/flux/dev/image-to-image' as any,
+    {
+      input: {
+        image_url: imageDataUrl,
+        prompt,
+        strength: 0.45,
+        num_inference_steps: 30,
+        guidance_scale: 7.5,
+        num_images: 1,
+        output_format: 'jpeg',
+        image_size: 'landscape_16_9',
+      } as any,
+      logs: true,
+      onQueueUpdate: (update) => {
+        console.log(`[Image] Queue: ${update.status}`);
+      },
+    }
+  );
+
+  const imageUrl = (result as any).images?.[0]?.url;
+
+  if (!imageUrl) {
+    console.error('[Image] Unexpected response:', JSON.stringify(result, null, 2).substring(0, 800));
+    throw new Error("Image non générée. Réponse inattendue de Fal.ai.");
+  }
+
+  console.log(`[Image] Done: ${imageUrl}`);
+  return { imageUrl };
+}
+
+// ===== IMAGE: Text-to-Image (sans photo uploadée) =====
+
+export async function generateImageFromText(
+  req: ProductRequest
+): Promise<{ imageUrl: string }> {
+  const sceneByAmbiance: Record<string, string> = {
+    corporate: 'clean white background, professional studio lighting, minimalist commercial style',
+    energetic: 'vibrant colorful setting, dynamic angles, bold lighting, eye-catching commercial',
+    luxury: 'dark elegant surface, golden rim lighting, premium feel, soft bokeh, high-end',
+    none: 'white background, studio lighting, clean product photo',
+  };
+
+  const prompt = `Professional advertisement photo of ${req.name}. ${req.message}. ${sceneByAmbiance[req.ambiance] || sceneByAmbiance.none}. Sharp focus, 8K commercial photography.`;
+
+  console.log(`[Image] FLUX text2img for "${req.name}"`);
 
   const result = await fal.subscribe('fal-ai/flux/dev', {
     input: {
@@ -80,60 +129,22 @@ export async function generateImage(
     } as any,
     logs: true,
     onQueueUpdate: (update) => {
-      console.log(`[Image] ${update.status}`);
+      console.log(`[Image] Queue: ${update.status}`);
     },
   });
 
-  const imageUrl =
-    (result as any).data?.images?.[0]?.url ||
-    (result as any).images?.[0]?.url;
+  const imageUrl = (result as any).images?.[0]?.url;
 
   if (!imageUrl) {
-    console.error('[Image] Response structure:', JSON.stringify(result, null, 2).substring(0, 500));
-    throw new Error("L'image n'a pas été générée. Réponse inattendue de Fal.ai.");
+    console.error('[Image] Unexpected response:', JSON.stringify(result, null, 2).substring(0, 800));
+    throw new Error("Image non générée. Réponse inattendue de Fal.ai.");
   }
 
   console.log(`[Image] Done: ${imageUrl}`);
   return { imageUrl };
 }
 
-// ===== TTS =====
-
-export async function generateTTS(
-  productName: string,
-  message: string,
-  ambiance: string
-): Promise<string | null> {
-  if (ambiance === 'none') return null;
-
-  try {
-    const text = `Discover ${productName}. ${message}`;
-
-    const result = await fal.subscribe(
-      'fal-ai/minimax-tts/speech-02-hd' as any,
-      {
-        input: { text } as any,
-        logs: true,
-        onQueueUpdate: (update) => {
-          console.log(`[TTS] ${update.status}`);
-        },
-      }
-    );
-
-    const audioUrl =
-      (result as any).data?.audio_url?.url ||
-      (result as any).audio_url?.url ||
-      (result as any).data?.audio?.url ||
-      (result as any).audio?.url;
-
-    return audioUrl || null;
-  } catch (error) {
-    console.error('[TTS] Failed:', error);
-    return null;
-  }
-}
-
-// ===== HELPERS =====
+// ===== HELPER =====
 
 export async function uploadImageToFal(
   imageBuffer: Buffer,

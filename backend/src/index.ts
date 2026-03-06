@@ -56,9 +56,11 @@ app.get('/', (_req, res) => {
     service: 'Animateur de Photos Produit Pro - Backend',
     version: '1.0.0',
     endpoints: [
-      'POST /api/preview',
       'POST /api/generate',
-      'GET /api/status/:requestId',
+      'POST /api/generate-image',
+      'GET /api/credits/:userId',
+      'POST /api/buy-credits',
+      'POST /api/verify-payment',
       'GET /api/health',
     ],
   });

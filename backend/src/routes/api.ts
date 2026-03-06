@@ -1,8 +1,8 @@
 import { Router, Request, Response } from 'express';
 import {
   generateProductVideo,
-  generateImage,
-  generateTTS,
+  generateImageFromPhoto,
+  generateImageFromText,
 } from '../services/falService';
 import {
   getCredits,
@@ -17,7 +17,6 @@ import {
 import { config } from '../config';
 import { ProductRequest } from '../types';
 
-// Types pour les réponses Wave API
 interface WaveCheckoutSession {
   id: string;
   wave_launch_url: string;
@@ -122,7 +121,6 @@ router.post('/verify-payment', async (req: Request, res: Response) => {
           message: `${pending.credits} crédits ajoutés !`,
         });
       }
-      // Fallback via client_reference
       if (session.client_reference && userId) {
         const ref = session.client_reference;
         const pack = PACKS.find((p) => ref.includes(p.id));
@@ -148,20 +146,21 @@ router.post('/verify-payment', async (req: Request, res: Response) => {
 // ===== GENERATION VIDEO =====
 
 router.post('/generate', async (req: Request, res: Response) => {
+  const { userId, imageBase64 } = req.body;
+
+  if (!imageBase64) {
+    return res.status(400).json({ error: 'Aucune image fournie.' });
+  }
+
+  // Vérifier et déduire crédits
+  if (userId && !deductCredits(userId, COSTS.video)) {
+    return res.status(402).json({
+      error: `Crédits insuffisants. Il faut ${COSTS.video} crédits pour une vidéo.`,
+      credits: getCredits(userId),
+    });
+  }
+
   try {
-    const { userId, imageBase64 } = req.body;
-
-    if (userId && !deductCredits(userId, COSTS.video)) {
-      return res.status(402).json({
-        error: `Crédits insuffisants (${COSTS.video} requis).`,
-        credits: getCredits(userId),
-      });
-    }
-
-    if (!imageBase64) {
-      return res.status(400).json({ error: 'Aucune image fournie.' });
-    }
-
     const productReq: ProductRequest = {
       name: req.body.name || 'Produit',
       message: req.body.message || '',
@@ -170,39 +169,41 @@ router.post('/generate', async (req: Request, res: Response) => {
       duration: req.body.duration || '5',
     };
 
-    // fal.subscribe gère le polling côté serveur — attend la vidéo complète
     const { videoUrl } = await generateProductVideo(productReq, imageBase64);
-
-    // TTS optionnel
-    let audioUrl: string | null = null;
-    try {
-      audioUrl = await generateTTS(productReq.name, productReq.message, productReq.ambiance);
-    } catch { /* audio optionnel */ }
 
     res.json({
       videoUrl,
-      audioUrl,
       credits: userId ? getCredits(userId) : undefined,
     });
   } catch (error: any) {
+    // REMBOURSEMENT automatique en cas d'erreur
+    if (userId) {
+      addCredits(userId, COSTS.video);
+      console.log(`[API] Refund ${COSTS.video} credits to ${userId}`);
+    }
     console.error('[API /generate] Error:', error.message);
-    res.status(500).json({ error: error.message || 'Erreur génération vidéo.' });
+    res.status(500).json({
+      error: error.message || 'Erreur génération vidéo.',
+      credits: userId ? getCredits(userId) : undefined,
+      refunded: true,
+    });
   }
 });
 
 // ===== GENERATION IMAGE =====
 
 router.post('/generate-image', async (req: Request, res: Response) => {
+  const { userId, imageBase64 } = req.body;
+
+  // Vérifier et déduire crédits
+  if (userId && !deductCredits(userId, COSTS.image)) {
+    return res.status(402).json({
+      error: `Crédits insuffisants. Il faut ${COSTS.image} crédit pour une image.`,
+      credits: getCredits(userId),
+    });
+  }
+
   try {
-    const { userId } = req.body;
-
-    if (userId && !deductCredits(userId, COSTS.image)) {
-      return res.status(402).json({
-        error: `Crédits insuffisants (${COSTS.image} requis).`,
-        credits: getCredits(userId),
-      });
-    }
-
     const productReq: ProductRequest = {
       name: req.body.name || 'Produit',
       message: req.body.message || '',
@@ -211,15 +212,34 @@ router.post('/generate-image', async (req: Request, res: Response) => {
       duration: req.body.duration || '5',
     };
 
-    const { imageUrl } = await generateImage(productReq);
+    let imageUrl: string;
+
+    // Si une photo est fournie → image-to-image (améliore la photo)
+    // Sinon → text-to-image (génère de zéro)
+    if (imageBase64) {
+      const result = await generateImageFromPhoto(productReq, imageBase64);
+      imageUrl = result.imageUrl;
+    } else {
+      const result = await generateImageFromText(productReq);
+      imageUrl = result.imageUrl;
+    }
 
     res.json({
       imageUrl,
       credits: userId ? getCredits(userId) : undefined,
     });
   } catch (error: any) {
+    // REMBOURSEMENT automatique en cas d'erreur
+    if (userId) {
+      addCredits(userId, COSTS.image);
+      console.log(`[API] Refund ${COSTS.image} credit to ${userId}`);
+    }
     console.error('[API /generate-image] Error:', error.message);
-    res.status(500).json({ error: error.message || "Erreur génération image." });
+    res.status(500).json({
+      error: error.message || "Erreur génération image.",
+      credits: userId ? getCredits(userId) : undefined,
+      refunded: true,
+    });
   }
 });
 

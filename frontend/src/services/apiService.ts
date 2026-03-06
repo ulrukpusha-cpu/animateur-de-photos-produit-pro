@@ -13,17 +13,16 @@ async function apiPost(endpoint: string, body: Record<string, unknown>): Promise
       body: JSON.stringify(body),
     });
   } catch (err: any) {
-    throw new Error(
-      `Impossible de contacter le serveur. Détail: ${err.message}`
-    );
+    throw new Error(`Impossible de contacter le serveur. Détail: ${err.message}`);
   }
 
+  const data = await response.json().catch(() => ({}));
+
   if (!response.ok) {
-    const data = await response.json().catch(() => ({}));
     throw new Error(data.error || `Erreur serveur (${response.status})`);
   }
 
-  return response.json();
+  return data;
 }
 
 async function apiGet(endpoint: string): Promise<any> {
@@ -34,12 +33,13 @@ async function apiGet(endpoint: string): Promise<any> {
     throw new Error(`Impossible de contacter le serveur. Détail: ${err.message}`);
   }
 
+  const data = await response.json().catch(() => ({}));
+
   if (!response.ok) {
-    const data = await response.json().catch(() => ({}));
     throw new Error(data.error || `Erreur serveur (${response.status})`);
   }
 
-  return response.json();
+  return data;
 }
 
 // ===== USER ID =====
@@ -67,10 +67,7 @@ export async function buyCredits(packId: string): Promise<{
   checkoutUrl: string;
   sessionId: string;
 }> {
-  return apiPost('/api/buy-credits', {
-    userId: getUserId(),
-    packId,
-  });
+  return apiPost('/api/buy-credits', { userId: getUserId(), packId });
 }
 
 export async function verifyPayment(sessionId: string): Promise<{
@@ -78,17 +75,14 @@ export async function verifyPayment(sessionId: string): Promise<{
   credits?: number;
   message?: string;
 }> {
-  return apiPost('/api/verify-payment', {
-    sessionId,
-    userId: getUserId(),
-  });
+  return apiPost('/api/verify-payment', { sessionId, userId: getUserId() });
 }
 
 // ===== GENERATION VIDEO =====
 
 export async function generateVideo(
   formData: ProductFormData
-): Promise<{ videoUrl: string; audioUrl: string | null; credits?: number }> {
+): Promise<{ videoUrl: string; credits?: number }> {
   if (!formData.image) throw new Error("Aucune image de produit fournie.");
 
   return apiPost('/api/generate', {
@@ -111,8 +105,9 @@ export async function generateImage(
     userId: getUserId(),
     name: formData.name,
     message: formData.message,
-    videoType: formData.videoType,
     ambiance: formData.ambiance,
-    duration: formData.duration,
+    // Envoie la photo si disponible → le backend fera image-to-image
+    // Sinon → le backend fera text-to-image
+    imageBase64: formData.image || undefined,
   });
 }

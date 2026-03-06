@@ -1,6 +1,6 @@
 export type VideoType = 'rotation-360' | 'action' | 'unboxing' | 'before-after';
 export type AmbianceType = 'corporate' | 'energetic' | 'luxury' | 'none';
-export type DurationType = '5' | '8' | '15';
+export type DurationType = '5' | '10' | '15';
 
 export interface ProductFormData {
   name: string;
