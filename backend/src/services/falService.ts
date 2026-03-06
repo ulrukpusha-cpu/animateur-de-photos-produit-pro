@@ -4,13 +4,27 @@ import { ProductRequest } from '../types';
 
 fal.config({ credentials: config.falKey });
 
+// Helper pour extraire une valeur profonde d'un objet inconnu
+function deepFind(obj: any, ...paths: string[]): string | undefined {
+  for (const path of paths) {
+    let current = obj;
+    for (const key of path.split('.')) {
+      if (current == null) break;
+      current = current[key];
+    }
+    if (typeof current === 'string' && current.startsWith('http')) {
+      return current;
+    }
+  }
+  return undefined;
+}
+
 // ===== VIDEO: Kling V3 Image-to-Video =====
 
 export async function generateProductVideo(
   req: ProductRequest,
   imageDataUrl: string
 ): Promise<{ videoUrl: string }> {
-  // Prompts courts en "direction de scène" — c'est ce qui marche avec Kling V3
   const motionByStyle: Record<string, string> = {
     'rotation-360': `The ${req.name} slowly rotates 360 degrees on a reflective surface. Camera orbits smoothly around the product. Studio lighting.`,
     'action': `The ${req.name} is shown in dynamic real-life use. Energetic camera movement, cinematic tracking shot.`,
@@ -33,7 +47,6 @@ export async function generateProductVideo(
         aspect_ratio: '16:9',
         negative_prompt: 'blur, distortion, low quality, watermark, text, deformed, ugly',
         cfg_scale: 0.5,
-        generate_audio: false,
       } as any,
       logs: true,
       pollInterval: 5000,
@@ -43,11 +56,20 @@ export async function generateProductVideo(
     }
   );
 
-  // fal.subscribe() retourne le résultat directement — PAS de wrapper .data
-  const videoUrl = (result as any).video?.url;
+  console.log(`[Video] Raw response keys:`, Object.keys(result as any));
+
+  // Essayer tous les chemins possibles (fal.subscribe peut wrapper dans .data ou pas)
+  const videoUrl = deepFind(
+    result,
+    'data.video.url',
+    'video.url',
+    'data.output.video.url',
+    'output.video.url'
+  );
 
   if (!videoUrl) {
-    console.error('[Video] Unexpected response:', JSON.stringify(result, null, 2).substring(0, 800));
+    const preview = JSON.stringify(result, null, 2).substring(0, 1500);
+    console.error('[Video] Cannot find video URL in response:', preview);
     throw new Error("Vidéo non générée. Réponse inattendue de Fal.ai.");
   }
 
@@ -92,10 +114,19 @@ export async function generateImageFromPhoto(
     }
   );
 
-  const imageUrl = (result as any).images?.[0]?.url;
+  console.log(`[Image] Raw response keys:`, Object.keys(result as any));
+
+  const imageUrl = deepFind(
+    result,
+    'data.images.0.url',
+    'images.0.url',
+    'data.output.images.0.url',
+    'output.images.0.url'
+  );
 
   if (!imageUrl) {
-    console.error('[Image] Unexpected response:', JSON.stringify(result, null, 2).substring(0, 800));
+    const preview = JSON.stringify(result, null, 2).substring(0, 1500);
+    console.error('[Image] Cannot find image URL in response:', preview);
     throw new Error("Image non générée. Réponse inattendue de Fal.ai.");
   }
 
@@ -133,10 +164,19 @@ export async function generateImageFromText(
     },
   });
 
-  const imageUrl = (result as any).images?.[0]?.url;
+  console.log(`[Image] Raw response keys:`, Object.keys(result as any));
+
+  const imageUrl = deepFind(
+    result,
+    'data.images.0.url',
+    'images.0.url',
+    'data.output.images.0.url',
+    'output.images.0.url'
+  );
 
   if (!imageUrl) {
-    console.error('[Image] Unexpected response:', JSON.stringify(result, null, 2).substring(0, 800));
+    const preview = JSON.stringify(result, null, 2).substring(0, 1500);
+    console.error('[Image] Cannot find image URL in response:', preview);
     throw new Error("Image non générée. Réponse inattendue de Fal.ai.");
   }
 
